@@ -1,0 +1,1704 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>My Media Vault</title>
+<script>
+  // Apply the saved look before the page draws, so there's no flash of the wrong theme.
+  try {
+    const p = JSON.parse(localStorage.getItem("mv-prefs") || "{}");
+    const dark = matchMedia("(prefers-color-scheme: dark)").matches;
+    document.documentElement.dataset.theme = p.theme === "light" || (p.theme === "auto" && !dark) ? "light" : "dark";
+    if (/^#[0-9a-f]{6}$/i.test(p.accent || "")) document.documentElement.style.setProperty("--accent", p.accent);
+    if (p.thumbSize) document.documentElement.dataset.thumbs = p.thumbSize;
+  } catch {}
+</script>
+<style>
+  :root {
+    /* Dark theme (default) */
+    --bg: #0f1115;
+    --panel: #181b22;
+    --panel-2: #20242d;
+    --line: #2a2f3a;
+    --text: #e8eaf0;
+    --muted: #9097a6;
+    --header-bg: rgba(24,27,34,.92);
+    --hover: rgba(255,255,255,.07);
+    --shadow: rgba(0,0,0,.45);
+    --accent: #6c8cff;
+    --on-accent: #ffffff;
+    --accent-2: color-mix(in oklab, var(--accent) 65%, #ff4fd8);
+    --photo: #2ec4a6;
+    --danger: #ff5c6c;
+    --ok: #3ddc84;
+    --radius: 14px;
+    --vid-min: 260px;
+    --photo-min: 190px;
+    color-scheme: dark;
+  }
+  :root[data-theme="light"] {
+    --bg: #f3f5fa;
+    --panel: #ffffff;
+    --panel-2: #eceff5;
+    --line: #dbe0e8;
+    --text: #161a22;
+    --muted: #5e6777;
+    --header-bg: rgba(255,255,255,.9);
+    --hover: rgba(0,0,0,.05);
+    --shadow: rgba(25,35,60,.14);
+    --photo: #11a487;
+    --danger: #e03a4c;
+    --ok: #179c52;
+    color-scheme: light;
+  }
+  :root[data-thumbs="small"] { --vid-min: 200px; --photo-min: 140px; }
+  :root[data-thumbs="large"] { --vid-min: 360px; --photo-min: 270px; }
+  body { transition: background-color .2s, color .2s; }
+  /* Things drawn on top of photos/videos stay white in both themes. */
+  .play, .badge, .tile .overlay, .hist-thumb .kind { color: #fff; }
+
+  /* Appearance settings controls */
+  .opt-label { font-size: 13px; color: var(--muted); margin: 16px 0 8px; }
+  .opt-label:first-of-type { margin-top: 0; }
+  .seg { display: flex; background: var(--panel-2); border-radius: 10px; padding: 4px; gap: 4px; }
+  .seg button {
+    flex: 1; background: none; border: none; color: var(--muted);
+    padding: 9px 6px; border-radius: 7px; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .seg button:hover { color: var(--text); }
+  .seg button.active { background: var(--panel); color: var(--text); box-shadow: 0 1px 4px var(--shadow); }
+  .swatches { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .swatch {
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 3px solid transparent; cursor: pointer; padding: 0;
+    outline: 2px solid transparent; outline-offset: 1px;
+  }
+  .swatch.active { border-color: var(--panel); outline-color: var(--text); }
+  .swatch.custom {
+    position: relative; overflow: hidden;
+    background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+    display: flex; align-items: center; justify-content: center;
+  }
+  .swatch.custom input { position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%; border: none; padding: 0; }
+  .swatch.custom span { font-size: 15px; font-weight: 800; color: white; text-shadow: 0 0 3px #000; pointer-events: none; }
+  .look-foot { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; }
+
+  /* Dark mode switch in the profile menu */
+  .menu .theme-row { justify-content: space-between; }
+  .switch {
+    width: 38px; height: 22px; border-radius: 20px; background: var(--line);
+    position: relative; flex: none; transition: background .2s;
+  }
+  .switch::after {
+    content: ""; position: absolute; top: 3px; left: 3px;
+    width: 16px; height: 16px; border-radius: 50%; background: white;
+    transition: transform .2s; box-shadow: 0 1px 3px rgba(0,0,0,.3);
+  }
+  .switch.on { background: var(--accent); }
+  .switch.on::after { transform: translateX(16px); }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+  }
+  button { font-family: inherit; }
+
+  /* ---------- Header ---------- */
+  header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 14px 24px;
+    background: var(--header-bg);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--line);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  header h1 { font-size: 20px; margin: 0; margin-right: auto; }
+  header h1 span { color: var(--accent); }
+  select {
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    color: var(--text);
+    padding: 9px 12px;
+    border-radius: 8px;
+    font-size: 14px;
+  }
+  .btn {
+    background: var(--accent);
+    color: var(--on-accent);
+    border: none;
+    padding: 10px 16px;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .btn:hover { filter: brightness(1.1); }
+  .btn:disabled { opacity: .6; cursor: default; }
+  .btn.ghost { background: var(--panel-2); color: var(--text); }
+  .btn.danger { background: var(--danger); color: white; }
+
+  main { max-width: 1200px; margin: 0 auto; padding: 24px; }
+
+  /* ---------- Upload panel ---------- */
+  .uploader {
+    position: relative;
+    border-radius: 18px;
+    padding: 2px;
+    background: linear-gradient(120deg, var(--accent), var(--accent-2) 50%, var(--photo));
+    margin-bottom: 22px;
+  }
+  .uploader-inner {
+    background:
+      radial-gradient(circle at 0% 0%, color-mix(in srgb, var(--accent) 16%, transparent), transparent 45%),
+      radial-gradient(circle at 100% 100%, color-mix(in srgb, var(--photo) 12%, transparent), transparent 45%),
+      var(--panel);
+    border-radius: 16px;
+    padding: 22px 24px;
+  }
+  .up-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+  .up-icon {
+    width: 56px; height: 56px; flex: none;
+    border-radius: 14px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 35%, transparent);
+  }
+  .up-icon svg { width: 28px; height: 28px; color: var(--on-accent); }
+  .up-text { flex: 1; min-width: 220px; }
+  .up-text h2 { margin: 0 0 4px; font-size: 19px; }
+  .up-text p { margin: 0; color: var(--muted); font-size: 14px; }
+  .up-buttons { display: flex; gap: 10px; flex-wrap: wrap; }
+  .pick {
+    display: flex; align-items: center; gap: 10px;
+    border: 1px solid var(--line);
+    background: var(--panel-2);
+    color: var(--text);
+    padding: 12px 18px;
+    border-radius: 12px;
+    font-size: 15px; font-weight: 600;
+    cursor: pointer;
+    transition: transform .12s, border-color .12s, background .12s;
+  }
+  .pick:hover { transform: translateY(-2px); }
+  .pick .dot {
+    width: 30px; height: 30px; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center; font-size: 16px;
+  }
+  .pick.video .dot { background: color-mix(in srgb, var(--accent) 20%, transparent); }
+  .pick.video:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+  .pick.photo .dot { background: color-mix(in srgb, var(--photo) 20%, transparent); }
+  .pick.photo:hover { border-color: var(--photo); background: color-mix(in srgb, var(--photo) 10%, transparent); }
+  .up-rules { color: var(--muted); font-size: 12px; margin-top: 14px; }
+
+  /* Upload queue */
+  #queue { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+  #queue:empty { display: none; }
+  .q-item {
+    display: flex; align-items: center; gap: 12px;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .q-thumb {
+    width: 54px; height: 40px; flex: none;
+    border-radius: 6px; overflow: hidden; background: #000;
+    display: flex; align-items: center; justify-content: center; font-size: 18px;
+  }
+  .q-thumb img, .q-thumb video { width: 100%; height: 100%; object-fit: cover; }
+  .q-info { flex: 1; min-width: 0; }
+  .q-name { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .q-bar { height: 5px; background: var(--line); border-radius: 3px; margin-top: 6px; overflow: hidden; }
+  .q-fill { height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--accent-2)); transition: width .2s; }
+  .q-status { font-size: 13px; color: var(--muted); width: 120px; text-align: right; flex: none; }
+  .q-item.done .q-fill { background: var(--ok); }
+  .q-item.done .q-status { color: var(--ok); }
+  .q-item.failed .q-fill { background: var(--danger); width: 100% !important; }
+  .q-item.failed .q-status { color: var(--danger); }
+  .q-x {
+    background: none; border: none; color: var(--muted); cursor: pointer;
+    width: 26px; height: 26px; border-radius: 50%; flex: none;
+  }
+  .q-x:hover { background: var(--hover); color: var(--text); }
+
+  /* Full-page drop overlay */
+  #dropOverlay {
+    position: fixed; inset: 0; z-index: 150;
+    background: color-mix(in srgb, var(--bg) 85%, transparent);
+    display: none; align-items: center; justify-content: center;
+    pointer-events: none;
+  }
+  #dropOverlay.show { display: flex; }
+  #dropOverlay .box {
+    border: 3px dashed var(--accent);
+    border-radius: 24px;
+    padding: 60px 80px;
+    text-align: center;
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    animation: pulse 1.2s ease-in-out infinite;
+  }
+  #dropOverlay .box div { font-size: 54px; }
+  #dropOverlay .box p { font-size: 22px; font-weight: 700; margin: 10px 0 4px; }
+  #dropOverlay .box small { color: var(--muted); }
+  @keyframes pulse { 50% { transform: scale(1.03); } }
+
+  /* ---------- Search ---------- */
+  .searchbar { position: relative; display: flex; align-items: center; margin-bottom: 18px; }
+  .searchbar input[type="search"] {
+    width: 100%;
+    padding: 14px 80px 14px 48px;
+    font-size: 16px;
+    border-radius: 12px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    color: var(--text);
+  }
+  .searchbar input[type="search"]:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  .searchbar input[type="search"]::-webkit-search-cancel-button { display: none; }
+  .search-icon { position: absolute; left: 16px; width: 20px; height: 20px; color: var(--muted); pointer-events: none; }
+  #clearSearch {
+    position: absolute; right: 12px;
+    background: var(--panel-2); border: none; color: var(--muted);
+    width: 28px; height: 28px; border-radius: 50%; cursor: pointer; font-size: 13px;
+  }
+  #clearSearch:hover { color: var(--text); }
+  .searchbar kbd {
+    position: absolute; right: 14px;
+    border: 1px solid var(--line); border-radius: 5px;
+    color: var(--muted); font-size: 12px; padding: 2px 7px; font-family: inherit;
+  }
+  mark { background: rgba(245,179,1,.35); color: inherit; border-radius: 3px; padding: 0 1px; }
+
+  /* ---------- Section tabs ---------- */
+  .sections {
+    display: flex; align-items: flex-end; gap: 6px;
+    border-bottom: 1px solid var(--line);
+    margin-bottom: 18px;
+  }
+  .sec-tab {
+    background: none; border: none; color: var(--muted);
+    padding: 12px 18px 13px;
+    font-size: 17px; font-weight: 700;
+    cursor: pointer;
+    border-bottom: 3px solid transparent;
+    margin-bottom: -1px;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .sec-tab:hover { color: var(--text); }
+  .sec-tab .count {
+    font-size: 12px; font-weight: 700;
+    background: var(--panel-2); color: var(--muted);
+    padding: 2px 8px; border-radius: 20px;
+  }
+  .sec-tab.active { color: var(--text); }
+  .sec-tab[data-tab="video"].active { border-color: var(--accent); }
+  .sec-tab[data-tab="video"].active .count { background: var(--accent); color: var(--on-accent); }
+  .sec-tab[data-tab="image"].active { border-color: var(--photo); }
+  .sec-tab[data-tab="image"].active .count { background: var(--photo); color: #06231d; }
+  .sec-tab[data-tab="other"].active { border-color: var(--muted); }
+  .sections .stats { margin-left: auto; color: var(--muted); font-size: 13px; padding-bottom: 14px; }
+
+  /* ---------- Videos grid ---------- */
+  .grid { display: grid; gap: 18px; }
+  .grid.videos { grid-template-columns: repeat(auto-fill, minmax(var(--vid-min), 1fr)); }
+  .card {
+    background: var(--panel);
+    border-radius: var(--radius);
+    overflow: hidden;
+    cursor: pointer;
+    transition: transform .12s, box-shadow .12s;
+    border: 1px solid var(--line);
+  }
+  .card:hover { transform: translateY(-3px); box-shadow: 0 8px 24px var(--shadow); }
+  .thumb {
+    aspect-ratio: 16/9;
+    background: #000;
+    display: flex; align-items: center; justify-content: center;
+    position: relative; overflow: hidden;
+  }
+  .thumb video { width: 100%; height: 100%; object-fit: cover; }
+  .thumb .icon { font-size: 44px; }
+  .badge {
+    position: absolute; bottom: 8px; right: 8px;
+    background: rgba(0,0,0,.8);
+    font-size: 12px; font-weight: 600;
+    padding: 2px 7px; border-radius: 5px;
+  }
+  .play {
+    position: absolute;
+    width: 50px; height: 50px; border-radius: 50%;
+    background: rgba(0,0,0,.55);
+    border: 2px solid rgba(255,255,255,.8);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 18px; padding-left: 3px;
+    transition: transform .15s, background .15s;
+  }
+  .card:hover .play { transform: scale(1.12); background: var(--accent); border-color: var(--accent); }
+  .meta { padding: 12px 14px; display: flex; gap: 10px; }
+  .meta .text { min-width: 0; }
+  .meta .title { font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .meta .sub { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  .meta .by { color: var(--text); }
+
+  /* ---------- Photos grid ---------- */
+  .grid.photos { grid-template-columns: repeat(auto-fill, minmax(var(--photo-min), 1fr)); gap: 10px; }
+  .tile {
+    position: relative;
+    aspect-ratio: 1;
+    border-radius: 12px;
+    overflow: hidden;
+    cursor: pointer;
+    background: #000;
+  }
+  .tile img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .35s; }
+  .tile:hover img { transform: scale(1.06); }
+  .tile .overlay {
+    position: absolute; left: 0; right: 0; bottom: 0;
+    padding: 34px 10px 9px;
+    background: linear-gradient(transparent, rgba(0,0,0,.85));
+    display: flex; align-items: center; gap: 8px;
+    opacity: 0; transition: opacity .2s;
+  }
+  .tile:hover .overlay { opacity: 1; }
+  @media (hover: none) { .tile .overlay { opacity: 1; } }
+  .tile .overlay .text { min-width: 0; }
+  .tile .overlay .title { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .overlay .sub { font-size: 11px; color: #c9cdd6; }
+  .tile .overlay .avatar { width: 24px; height: 24px; font-size: 11px; }
+
+  .avatar {
+    width: 32px; height: 32px; flex: none; border-radius: 50%;
+    color: white;
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; text-transform: uppercase; font-size: 14px;
+  }
+
+  .empty { text-align: center; color: var(--muted); padding: 60px 0; grid-column: 1 / -1; }
+  .empty .big { font-size: 46px; margin-bottom: 10px; }
+  .linkish { background: none; border: none; color: var(--accent); font-size: inherit; cursor: pointer; text-decoration: underline; padding: 0; }
+
+  /* ---------- Viewer ---------- */
+  #viewer {
+    position: fixed; inset: 0;
+    background: rgba(0,0,0,.88);
+    display: none;
+    align-items: center; justify-content: center;
+    padding: 24px 70px;
+    z-index: 100;
+  }
+  #viewer.open { display: flex; }
+  .viewer-box {
+    background: var(--panel);
+    border-radius: var(--radius);
+    width: min(1000px, 100%);
+    max-height: 100%;
+    overflow: auto;
+  }
+  .viewer-media { background: #000; display: flex; justify-content: center; }
+  .viewer-media video, .viewer-media img { max-width: 100%; max-height: 70vh; display: block; }
+  .viewer-media audio { width: 100%; margin: 40px; }
+  .viewer-media .file-box { padding: 60px; text-align: center; color: var(--muted); }
+  .viewer-media .file-box .icon { font-size: 64px; }
+  .viewer-body { padding: 18px 20px; }
+  .viewer-body input, .viewer-body textarea {
+    width: 100%;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 10px 12px;
+    font-size: 15px;
+    font-family: inherit;
+  }
+  .viewer-body input[readonly], .viewer-body textarea[readonly] { background: transparent; border-color: transparent; padding-left: 0; resize: none; }
+  .viewer-body input { font-size: 18px; font-weight: 600; }
+  .viewer-body textarea { margin-top: 10px; min-height: 70px; resize: vertical; }
+  .viewer-body .sub { color: var(--muted); font-size: 13px; margin: 10px 0 16px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+  .actions .spacer { flex: 1; }
+  .nav {
+    position: fixed; top: 50%; transform: translateY(-50%);
+    width: 48px; height: 48px; border-radius: 50%;
+    background: rgba(255,255,255,.1); border: none; color: white;
+    font-size: 26px; cursor: pointer;
+  }
+  .nav:hover { background: rgba(255,255,255,.22); }
+  .nav.prev { left: 12px; }
+  .nav.next { right: 12px; }
+  .nav[hidden] { display: none; }
+
+  /* ---------- Login screen ---------- */
+  #auth {
+    position: fixed; inset: 0;
+    background: radial-gradient(circle at 30% 20%, color-mix(in srgb, var(--accent) 22%, var(--bg)), var(--bg) 60%);
+    display: flex; align-items: center; justify-content: center;
+    padding: 24px;
+    z-index: 200;
+  }
+  #auth.hidden { display: none; }
+  .auth-box {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    padding: 32px;
+    width: min(380px, 100%);
+    box-shadow: 0 20px 60px var(--shadow);
+  }
+  .auth-box h2 { margin: 0 0 4px; font-size: 22px; }
+  .auth-box h2 span { color: var(--accent); }
+  .auth-box .hint { color: var(--muted); font-size: 14px; margin: 0 0 22px; }
+  .tabs { display: flex; background: var(--panel-2); border-radius: 8px; padding: 4px; margin-bottom: 20px; }
+  .tabs button {
+    flex: 1; background: none; border: none; color: var(--muted);
+    padding: 8px; border-radius: 6px; font-size: 14px; font-weight: 600; cursor: pointer;
+  }
+  .tabs button.active { background: var(--accent); color: var(--on-accent); }
+  .auth-box label { display: block; font-size: 13px; color: var(--muted); margin: 12px 0 6px; }
+  .auth-box input[type="text"], .auth-box input[type="password"] {
+    width: 100%;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    color: var(--text);
+    border-radius: 8px;
+    padding: 11px 12px;
+    font-size: 15px;
+  }
+  .auth-box input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  .auth-box .remember { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; color: var(--muted); font-size: 14px; }
+  .auth-box .btn { width: 100%; margin-top: 20px; padding: 12px; }
+  .pw-wrap { position: relative; }
+  .auth-box .pw-wrap input { padding-right: 46px; }
+  .eye {
+    position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+    width: 34px; height: 34px;
+    background: none; border: none; border-radius: 6px;
+    color: var(--muted); cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .eye:hover { color: var(--text); background: var(--hover); }
+  .eye svg { width: 20px; height: 20px; }
+  #authError { color: var(--danger); font-size: 14px; min-height: 20px; margin-top: 12px; }
+
+  .avatar { overflow: hidden; }
+  .avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .avatar.big { width: 46px; height: 46px; font-size: 19px; }
+  .avatar.huge { width: 96px; height: 96px; font-size: 38px; }
+
+  /* ---------- Profile button + menu ---------- */
+  .profile { position: relative; }
+  .profile-btn {
+    display: flex; align-items: center; gap: 9px;
+    background: var(--panel-2); border: 1px solid var(--line);
+    color: var(--text); font-size: 14px; font-weight: 600;
+    padding: 4px 12px 4px 4px; border-radius: 30px; cursor: pointer;
+  }
+  .profile-btn:hover, .profile-btn[aria-expanded="true"] { border-color: var(--accent); }
+  .profile-btn .caret { width: 14px; height: 14px; color: var(--muted); transition: transform .15s; }
+  .profile-btn[aria-expanded="true"] .caret { transform: rotate(180deg); }
+  .menu {
+    position: absolute; right: 0; top: calc(100% + 8px);
+    width: 250px;
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 14px; padding: 6px;
+    box-shadow: 0 16px 40px var(--shadow);
+    z-index: 50;
+  }
+  .menu-head { display: flex; align-items: center; gap: 12px; padding: 10px 10px 12px; }
+  .menu-name { font-weight: 700; font-size: 15px; }
+  .menu-role { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .menu button {
+    display: flex; align-items: center; gap: 10px; width: 100%;
+    background: none; border: none; color: var(--text);
+    padding: 10px 12px; border-radius: 8px; font-size: 14px; text-align: left; cursor: pointer;
+  }
+  .menu button:hover, .menu button:focus-visible { background: var(--panel-2); outline: none; }
+  .menu button.danger { color: var(--danger); }
+  .menu-sep { height: 1px; background: var(--line); margin: 6px 4px; }
+
+  /* ---------- Settings / History modals ---------- */
+  .modal {
+    position: fixed; inset: 0; z-index: 120;
+    background: rgba(0,0,0,.7);
+    display: flex; align-items: flex-start; justify-content: center;
+    padding: 60px 20px 20px; overflow: auto;
+  }
+  .modal-box {
+    background: var(--panel); border: 1px solid var(--line);
+    border-radius: 16px; width: min(520px, 100%);
+    box-shadow: 0 20px 60px var(--shadow);
+  }
+  .modal-box.wide { width: min(680px, 100%); }
+  .modal-head { display: flex; align-items: center; padding: 18px 22px; border-bottom: 1px solid var(--line); }
+  .modal-head h2 { margin: 0; font-size: 19px; flex: 1; }
+  .x { background: none; border: none; color: var(--muted); font-size: 18px; width: 34px; height: 34px; border-radius: 50%; cursor: pointer; }
+  .x:hover { background: var(--panel-2); color: var(--text); }
+  .set-section { padding: 20px 22px; border-bottom: 1px solid var(--line); }
+  .set-section:last-child { border-bottom: none; }
+  .set-section h3 { margin: 0 0 14px; font-size: 15px; }
+  .pfp-row { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+  .pfp-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+  .small { font-size: 12px; }
+  .muted { color: var(--muted); }
+  .msg { font-size: 13px; min-height: 18px; margin-top: 8px; }
+  .msg.ok { color: var(--ok); }
+  .msg.err { color: var(--danger); }
+  .modal label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 6px; }
+  .modal input[type="password"], .modal input[type="text"] {
+    width: 100%;
+    background: var(--panel-2); border: 1px solid var(--line); color: var(--text);
+    border-radius: 8px; padding: 10px 46px 10px 12px; font-size: 15px;
+  }
+  .modal input:focus { outline: 2px solid var(--accent); border-color: transparent; }
+  #pwForm .btn { margin-top: 16px; }
+  .info-row { display: flex; justify-content: space-between; font-size: 14px; padding: 6px 0; }
+  .info-row span:first-child { color: var(--muted); }
+
+  .modal .tabs { margin: 16px 22px 6px; }
+  .hist-list { padding: 6px 12px 10px; max-height: 60vh; overflow: auto; }
+  .hist-row {
+    display: flex; align-items: center; gap: 14px;
+    padding: 8px 10px; border-radius: 10px; cursor: pointer;
+  }
+  .hist-row:hover { background: var(--panel-2); }
+  .hist-thumb {
+    width: 96px; height: 56px; flex: none; border-radius: 8px; overflow: hidden; background: #000;
+    position: relative; display: flex; align-items: center; justify-content: center;
+  }
+  .hist-thumb img, .hist-thumb video { width: 100%; height: 100%; object-fit: cover; }
+  .hist-thumb .kind { position: absolute; left: 4px; bottom: 4px; font-size: 11px; background: rgba(0,0,0,.75); border-radius: 4px; padding: 1px 4px; }
+  .hist-info { min-width: 0; flex: 1; }
+  .hist-title { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hist-sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+  .hist-day { color: var(--muted); font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .5px; padding: 14px 10px 6px; }
+  .hist-empty { text-align: center; color: var(--muted); padding: 40px 10px; }
+  .modal-foot { display: flex; justify-content: space-between; align-items: center; padding: 12px 22px 18px; border-top: 1px solid var(--line); }
+  .admin-tag {
+    background: #f5b301; color: #1a1400;
+    font-size: 11px; font-weight: 800; letter-spacing: .5px;
+    padding: 3px 7px; border-radius: 5px;
+  }
+
+  @media (max-width: 640px) {
+    main { padding: 16px; }
+    .q-status { width: 80px; }
+    .sections .stats { display: none; }
+    #viewer { padding: 12px; }
+    .nav { top: auto; bottom: 16px; transform: none; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🎬 My Media <span>Vault</span></h1>
+  <select id="who">
+    <option value="all">Everyone</option>
+    <option value="mine">Just mine</option>
+  </select>
+  <select id="sort">
+    <option value="new">Newest first</option>
+    <option value="old">Oldest first</option>
+    <option value="name">Name A–Z</option>
+    <option value="size">Largest first</option>
+  </select>
+  <div class="profile">
+    <button class="profile-btn" id="profileBtn" aria-haspopup="menu" aria-expanded="false" title="Your profile">
+      <span class="avatar" id="avatar"></span>
+      <span id="userName"></span>
+      <span class="admin-tag" id="adminTag" hidden>ADMIN</span>
+      <svg class="caret" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+    </button>
+    <div class="menu" id="profileMenu" role="menu" hidden>
+      <div class="menu-head">
+        <span class="avatar big" id="menuAvatar"></span>
+        <div><div class="menu-name" id="menuName"></div><div class="menu-role" id="menuRole"></div></div>
+      </div>
+      <div class="menu-sep"></div>
+      <button role="menuitemcheckbox" id="menuTheme" class="theme-row" aria-checked="true">
+        <span>🌙 Dark mode</span><span class="switch" id="themeSwitch"></span>
+      </button>
+      <button role="menuitem" id="menuSettings">⚙️ Settings</button>
+      <button role="menuitem" id="menuHistory">🕘 History</button>
+      <div class="menu-sep"></div>
+      <button role="menuitem" id="menuLogout" class="danger">🚪 Log out</button>
+    </div>
+  </div>
+</header>
+
+<!-- Settings -->
+<div class="modal" id="settingsModal" hidden>
+  <div class="modal-box">
+    <div class="modal-head"><h2>⚙️ Settings</h2><button class="x" data-close title="Close">✕</button></div>
+    <section class="set-section">
+      <h3>Profile picture</h3>
+      <div class="pfp-row">
+        <span class="avatar huge" id="setAvatar"></span>
+        <div>
+          <div class="pfp-buttons">
+            <button class="btn" id="pfpChange">Upload picture</button>
+            <button class="btn ghost" id="pfpRemove">Remove</button>
+          </div>
+          <p class="muted small">JPG, PNG, WebP or GIF. It's cropped to a square.</p>
+          <div class="msg" id="pfpMsg"></div>
+        </div>
+      </div>
+      <input type="file" id="pfpInput" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+    </section>
+    <section class="set-section">
+      <h3>Appearance</h3>
+      <div class="opt-label">Theme</div>
+      <div class="seg" id="optTheme">
+        <button type="button" data-v="dark">🌙 Dark</button>
+        <button type="button" data-v="light">☀️ Light</button>
+        <button type="button" data-v="auto">💻 Match device</button>
+      </div>
+      <div class="opt-label">Accent color</div>
+      <div class="swatches" id="optAccent">
+        <label class="swatch custom" title="Pick any color"><input type="color" id="accentPicker"><span>+</span></label>
+      </div>
+      <div class="opt-label">Text size</div>
+      <div class="seg" id="optText">
+        <button type="button" data-v="small">Small</button>
+        <button type="button" data-v="normal">Normal</button>
+        <button type="button" data-v="large">Large</button>
+      </div>
+      <div class="opt-label">Thumbnail size</div>
+      <div class="seg" id="optThumb">
+        <button type="button" data-v="small">Small</button>
+        <button type="button" data-v="medium">Medium</button>
+        <button type="button" data-v="large">Large</button>
+      </div>
+      <div class="look-foot">
+        <span class="muted small" id="lookMsg">Changes save automatically to your account.</span>
+        <button type="button" class="linkish" id="resetLook">Reset to default</button>
+      </div>
+    </section>
+    <section class="set-section">
+      <h3>Change password</h3>
+      <form id="pwForm" autocomplete="on">
+        <input type="text" autocomplete="username" id="pwUser" hidden>
+        <label for="pwCur">Current password</label>
+        <div class="pw-wrap">
+          <input type="password" id="pwCur" autocomplete="current-password" required>
+          <button type="button" class="eye" data-for="pwCur"></button>
+        </div>
+        <label for="pwNew">New password</label>
+        <div class="pw-wrap">
+          <input type="password" id="pwNew" autocomplete="new-password" required minlength="6">
+          <button type="button" class="eye" data-for="pwNew"></button>
+        </div>
+        <label for="pwNew2">Confirm new password</label>
+        <div class="pw-wrap">
+          <input type="password" id="pwNew2" autocomplete="new-password" required>
+          <button type="button" class="eye" data-for="pwNew2"></button>
+        </div>
+        <button class="btn" type="submit" id="pwSubmit">Change password</button>
+        <div class="msg" id="pwMsg"></div>
+      </form>
+    </section>
+    <section class="set-section">
+      <h3>Account</h3>
+      <div class="info-row"><span>Username</span><span id="infoName"></span></div>
+      <div class="info-row"><span>Account type</span><span id="infoRole"></span></div>
+      <div class="info-row"><span>Your uploads</span><span id="infoUploads"></span></div>
+    </section>
+  </div>
+</div>
+
+<!-- History -->
+<div class="modal" id="historyModal" hidden>
+  <div class="modal-box wide">
+    <div class="modal-head"><h2>🕘 History</h2><button class="x" data-close title="Close">✕</button></div>
+    <div class="tabs">
+      <button type="button" class="active" data-h="viewed">Recently viewed</button>
+      <button type="button" data-h="uploads">My uploads</button>
+    </div>
+    <div class="hist-list" id="histList"></div>
+    <div class="modal-foot">
+      <span class="muted small" id="histNote"></span>
+      <button class="btn ghost" id="histClear">Clear viewing history</button>
+    </div>
+  </div>
+</div>
+
+<main>
+  <!-- Upload panel -->
+  <section class="uploader">
+    <div class="uploader-inner">
+      <div class="up-row">
+        <div class="up-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 16l-4-4-4 4"/><path d="M12 12v9"/><path d="M20.4 18.4A5 5 0 0 0 18 9h-1.3A8 8 0 1 0 3 16.3"/></svg>
+        </div>
+        <div class="up-text">
+          <h2>Share a video or photo</h2>
+          <p>Pick files below, or drag and drop them anywhere on this page.</p>
+        </div>
+        <div class="up-buttons">
+          <button class="pick video" id="pickVideo"><span class="dot">🎬</span> Upload videos</button>
+          <button class="pick photo" id="pickPhoto"><span class="dot">📷</span> Upload photos</button>
+        </div>
+      </div>
+      <div class="up-rules">Videos: MP4, MOV, WebM, MKV and more · Photos: JPG, PNG, GIF, WebP · Up to 4 GB each · Everyone who logs in can see them</div>
+      <div id="queue"></div>
+    </div>
+    <input type="file" id="videoInput" multiple hidden accept="video/*">
+    <input type="file" id="photoInput" multiple hidden accept="image/png,image/jpeg,image/gif,image/webp,image/bmp,image/avif">
+  </section>
+
+  <!-- Search -->
+  <div class="searchbar">
+    <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>
+    <input type="search" id="search" placeholder="Search by title, description or who uploaded it..." autocomplete="off">
+    <button type="button" id="clearSearch" title="Clear search" hidden>✕</button>
+    <kbd id="slashHint" title="Press / to search">/</kbd>
+  </div>
+
+  <!-- Videos / Photos sections -->
+  <nav class="sections">
+    <button class="sec-tab" data-tab="video">🎬 Videos <span class="count" id="countVideo">0</span></button>
+    <button class="sec-tab" data-tab="image">📷 Photos <span class="count" id="countImage">0</span></button>
+    <button class="sec-tab" data-tab="other" id="tabOther" hidden>📄 Other <span class="count" id="countOther">0</span></button>
+    <span class="stats" id="stats"></span>
+  </nav>
+
+  <div id="grid" class="grid videos"></div>
+</main>
+
+<div id="dropOverlay">
+  <div class="box">
+    <div>⬆️</div>
+    <p>Drop to upload</p>
+    <small>Videos and photos only</small>
+  </div>
+</div>
+
+<div id="viewer">
+  <button class="nav prev" id="prevBtn" title="Previous (←)">‹</button>
+  <div class="viewer-box">
+    <div class="viewer-media" id="viewerMedia"></div>
+    <div class="viewer-body">
+      <input id="viewerTitle" placeholder="Title">
+      <textarea id="viewerDesc" placeholder="Add a description..."></textarea>
+      <div class="sub" id="viewerSub"></div>
+      <div class="actions">
+        <button class="btn" id="saveBtn">Save</button>
+        <button class="btn ghost" id="downloadBtn">Download</button>
+        <span class="spacer"></span>
+        <button class="btn danger" id="deleteBtn">Delete</button>
+        <button class="btn ghost" id="closeBtn">Close</button>
+      </div>
+    </div>
+  </div>
+  <button class="nav next" id="nextBtn" title="Next (→)">›</button>
+</div>
+
+<div id="auth">
+  <form class="auth-box" id="authForm" autocomplete="on">
+    <h2>🎬 My Media <span>Vault</span></h2>
+    <p class="hint" id="authHint">Log in to see everyone's uploads.</p>
+    <div class="tabs">
+      <button type="button" id="tabLogin" class="active">Log in</button>
+      <button type="button" id="tabSignup">Sign up</button>
+    </div>
+    <label for="authUser">Username</label>
+    <input type="text" id="authUser" autocomplete="username" required>
+    <label for="authPass">Password</label>
+    <div class="pw-wrap">
+      <input type="password" id="authPass" autocomplete="current-password" required>
+      <button type="button" class="eye" data-for="authPass" aria-label="Show password" title="Show password"></button>
+    </div>
+    <div id="confirmWrap" style="display:none">
+      <label for="authPass2">Confirm password</label>
+      <div class="pw-wrap">
+        <input type="password" id="authPass2" autocomplete="new-password">
+        <button type="button" class="eye" data-for="authPass2" aria-label="Show password" title="Show password"></button>
+      </div>
+    </div>
+    <label class="remember"><input type="checkbox" id="remember" checked> Keep me logged in</label>
+    <button class="btn" type="submit" id="authSubmit">Log in</button>
+    <div id="authError"></div>
+  </form>
+</div>
+
+<script>
+// ---------- Helpers ----------
+const $ = (id) => document.getElementById(id);
+let items = [];
+let currentUser = null;
+let lastSnapshot = "";
+let tab = localStorage.getItem("mv-tab") || "video";
+const durations = new Map(); // video id -> "1:23"
+
+const MAX_UPLOAD = 4 * 1024 ** 3;
+const PHOTO_TYPE = /^image\/(png|jpe?g|gif|webp|bmp|avif)$/;
+const VIDEO_EXT = /\.(mp4|m4v|mov|webm|mkv|avi|wmv|3gp|ogv)$/i;
+const PHOTO_EXT = /\.(png|jpe?g|gif|webp|bmp|avif)$/i;
+// "video", "image", or null if it's not allowed. Some browsers leave the type blank (e.g. .mkv).
+function kindOfFile(file) {
+  if (file.type) return file.type.startsWith("video/") ? "video" : PHOTO_TYPE.test(file.type) ? "image" : null;
+  return VIDEO_EXT.test(file.name) ? "video" : PHOTO_EXT.test(file.name) ? "image" : null;
+}
+
+function iconFor(kind) {
+  return { video: "🎞️", image: "🖼️", audio: "🎵", other: "📄" }[kind] || "📄";
+}
+function fmtSize(b) {
+  if (b < 1024) return b + " B";
+  if (b < 1024 ** 2) return (b / 1024).toFixed(1) + " KB";
+  if (b < 1024 ** 3) return (b / 1024 ** 2).toFixed(1) + " MB";
+  return (b / 1024 ** 3).toFixed(2) + " GB";
+}
+function fmtDuration(sec) {
+  if (!isFinite(sec)) return "";
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
+}
+function timeAgo(t) {
+  const s = (Date.now() - t) / 1000;
+  if (s < 60) return "just now";
+  if (s < 3600) return Math.floor(s / 60) + " min ago";
+  if (s < 86400) return Math.floor(s / 3600) + " h ago";
+  if (s < 86400 * 7) return Math.floor(s / 86400) + " d ago";
+  return new Date(t).toLocaleDateString();
+}
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+// Each person gets their own avatar colour.
+function colorFor(name) {
+  let h = 0;
+  for (const c of name.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 360;
+  return `hsl(${h} 55% 50%)`;
+}
+// Profile picture if they have one, otherwise a coloured circle with their first letter.
+function avatarInner(name, url) {
+  return url ? `<img src="${escapeHtml(url)}" alt="" loading="lazy">` : escapeHtml(name[0]);
+}
+function avatarHtml(name, url) {
+  return `<div class="avatar" style="background:${colorFor(name)}">${avatarInner(name, url)}</div>`;
+}
+function paintAvatar(el, name, url) {
+  el.style.background = colorFor(name);
+  el.innerHTML = avatarInner(name, url);
+}
+const mediaUrl = (item) => `/media/${item.id}`;
+
+// Wrap the searched words in <mark> so they show up highlighted.
+function highlight(text, words) {
+  let html = escapeHtml(text);
+  if (!words.length) return html;
+  const pattern = words.map((w) => escapeHtml(w).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  // Only replace in text, never inside an &amp;-style entity.
+  return html.replace(new RegExp(`(&[a-z#0-9]+;)|(${pattern})`, "gi"),
+    (m, entity, hit) => entity ? m : `<mark>${hit}</mark>`);
+}
+
+async function api(method, url, body) {
+  const r = await fetch(url, {
+    method,
+    headers: { "X-Vault": "1", "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (r.status === 401 && currentUser) { showLogin("Your login expired. Please log in again."); }
+  if (!r.ok) throw new Error(data.error || `Something went wrong (${r.status})`);
+  return data;
+}
+
+// ---------- Load the shared feed ----------
+async function loadFiles() {
+  if (!currentUser) return;
+  try {
+    const { files } = await api("GET", "/api/files");
+    const snap = JSON.stringify(files);
+    if (snap === lastSnapshot) return; // nothing new, don't redraw
+    lastSnapshot = snap;
+    items = files;
+    render();
+  } catch (e) { /* server briefly unreachable; try again on next refresh */ }
+}
+
+// ---------- Upload queue ----------
+const queue = [];
+let uploading = false;
+
+function sendFile(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open("POST", "/api/upload");
+    x.setRequestHeader("X-Vault", "1");
+    x.setRequestHeader("X-Filename", encodeURIComponent(file.name));
+    x.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    x.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
+    x.onload = () => {
+      let data = {};
+      try { data = JSON.parse(x.responseText); } catch {}
+      x.status < 300 ? resolve(data) : reject(new Error(data.error || `Upload failed (${x.status})`));
+    };
+    x.onerror = () => reject(new Error("Lost connection"));
+    x.send(file);
+  });
+}
+
+function addToQueue(files) {
+  files = [...files];
+  if (!files.length || !currentUser) return;
+  let firstKind = null;
+  for (const file of files) {
+    const kind = kindOfFile(file);
+    const entry = { file, kind, status: "waiting", url: null };
+    const row = document.createElement("div");
+    row.className = "q-item";
+    let preview = `<span>${kind === "video" ? "🎬" : kind === "image" ? "📷" : "🚫"}</span>`;
+    if (kind) {
+      entry.url = URL.createObjectURL(file);
+      preview = kind === "image"
+        ? `<img src="${entry.url}" alt="">`
+        : `<video src="${entry.url}#t=0.5" muted preload="metadata"></video>`;
+    }
+    row.innerHTML = `
+      <div class="q-thumb">${preview}</div>
+      <div class="q-info"><div class="q-name"></div><div class="q-bar"><div class="q-fill"></div></div></div>
+      <div class="q-status">Waiting…</div>
+      <button class="q-x" title="Remove" hidden>✕</button>`;
+    row.querySelector(".q-name").textContent = `${file.name} · ${fmtSize(file.size)}`;
+    row.querySelector(".q-x").onclick = () => removeRow(entry);
+    entry.row = row;
+    $("queue").appendChild(row);
+
+    if (!kind) finish(entry, "failed", "Not a video or photo");
+    else if (file.size > MAX_UPLOAD) finish(entry, "failed", "Bigger than 4 GB");
+    else { queue.push(entry); firstKind = firstKind || kind; }
+  }
+  if (firstKind) switchTab(firstKind);
+  processQueue();
+}
+
+function finish(entry, status, text) {
+  entry.status = status;
+  entry.row.classList.add(status);
+  entry.row.querySelector(".q-status").textContent = text;
+  entry.row.querySelector(".q-x").hidden = false;
+  if (status === "done") {
+    entry.row.querySelector(".q-fill").style.width = "100%";
+    setTimeout(() => removeRow(entry), 5000); // finished uploads tidy themselves away
+  }
+}
+function removeRow(entry) {
+  if (!entry.row.isConnected) return;
+  entry.row.remove();
+  if (entry.url) URL.revokeObjectURL(entry.url);
+}
+
+async function processQueue() {
+  if (uploading) return;
+  uploading = true;
+  let next;
+  while ((next = queue.find((q) => q.status === "waiting"))) {
+    next.status = "uploading";
+    const fill = next.row.querySelector(".q-fill");
+    const status = next.row.querySelector(".q-status");
+    status.textContent = "Uploading 0%";
+    try {
+      await sendFile(next.file, (p) => {
+        fill.style.width = p * 100 + "%";
+        status.textContent = p < 1 ? `Uploading ${Math.round(p * 100)}%` : "Saving…";
+      });
+      finish(next, "done", "✓ Uploaded");
+      loadFiles();
+    } catch (e) {
+      finish(next, "failed", e.message.length > 40 ? "Failed" : e.message);
+      next.row.title = e.message;
+    }
+  }
+  queue.length = 0;
+  uploading = false;
+}
+
+// ---------- Section tabs ----------
+function switchTab(t) {
+  tab = t;
+  localStorage.setItem("mv-tab", t);
+  render();
+}
+document.querySelectorAll(".sec-tab").forEach((b) => (b.onclick = () => switchTab(b.dataset.tab)));
+
+// ---------- Render ----------
+let shownList = []; // what's on screen, for prev/next in the viewer
+
+function render() {
+  const raw = $("search").value.trim();
+  const words = raw.toLowerCase().split(/\s+/).filter(Boolean);
+  const who = $("who").value;
+  const s = $("sort").value;
+  $("clearSearch").hidden = !raw;
+  $("slashHint").hidden = !!raw;
+
+  // Every word typed has to appear somewhere (title, description, file name or uploader), in any order.
+  const matching = items.filter((i) => {
+    if (who !== "all" && !i.mine) return false;
+    const hay = `${i.title} ${i.description} ${i.fileName} ${i.owner}`.toLowerCase();
+    return words.every((w) => hay.includes(w));
+  });
+  const sectionOf = (i) => (i.kind === "video" || i.kind === "image" ? i.kind : "other");
+  const counts = { video: 0, image: 0, other: 0 };
+  matching.forEach((i) => counts[sectionOf(i)]++);
+
+  // Old non-media uploads (from before the videos/photos rule) get their own tab, only if any exist.
+  const anyOther = items.some((i) => sectionOf(i) === "other");
+  $("tabOther").hidden = !anyOther;
+  if (tab === "other" && !anyOther) tab = "video";
+
+  $("countVideo").textContent = counts.video;
+  $("countImage").textContent = counts.image;
+  $("countOther").textContent = counts.other;
+  document.querySelectorAll(".sec-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+
+  const people = new Set(items.map((i) => i.owner)).size;
+  $("stats").textContent = items.length ? `${people} ${people === 1 ? "person" : "people"} sharing` : "";
+
+  let list = matching.filter((i) => sectionOf(i) === tab);
+  list.sort((a, b) =>
+    s === "new" ? b.added - a.added :
+    s === "old" ? a.added - b.added :
+    s === "name" ? a.title.localeCompare(b.title) :
+    b.size - a.size
+  );
+  shownList = list;
+
+  const grid = $("grid");
+  grid.className = "grid " + (tab === "image" ? "photos" : "videos");
+
+  if (!list.length) {
+    const label = tab === "video" ? "videos" : tab === "image" ? "photos" : "files";
+    const otherTab = tab === "video" ? "image" : "video";
+    const otherLabel = otherTab === "video" ? "video" : "photo";
+    let msg;
+    if (!items.length) msg = `<div class="big">${tab === "image" ? "📷" : "🎬"}</div>Nothing here yet. Be the first to upload!`;
+    else if (raw) {
+      msg = `<div class="big">🔍</div>No ${label} found for “${escapeHtml(raw)}”.`;
+      if (counts[otherTab]) msg += `<br><button class="linkish" data-goto="${otherTab}">${counts[otherTab]} ${otherLabel}${counts[otherTab] === 1 ? "" : "s"} match instead</button>`;
+    } else msg = `<div class="big">${tab === "image" ? "📷" : "🎬"}</div>No ${label} ${who === "mine" ? "from you " : ""}yet.`;
+    grid.innerHTML = `<div class="empty">${msg}</div>`;
+    const go = grid.querySelector("[data-goto]");
+    if (go) go.onclick = () => switchTab(go.dataset.goto);
+    return;
+  }
+
+  grid.innerHTML = "";
+  for (const item of list) {
+    const el = document.createElement("div");
+    const by = `${highlight(item.owner, words)}${item.mine ? " (you)" : ""}`;
+    if (tab === "image") {
+      el.className = "tile";
+      el.innerHTML = `
+        <img src="${mediaUrl(item)}" loading="lazy" alt="">
+        <div class="overlay">
+          ${avatarHtml(item.owner, item.ownerAvatar)}
+          <div class="text">
+            <div class="title">${highlight(item.title, words)}</div>
+            <div class="sub">${by} · ${timeAgo(item.added)}</div>
+          </div>
+        </div>`;
+    } else {
+      el.className = "card";
+      const thumb = item.kind === "video"
+        ? `<video src="${mediaUrl(item)}#t=0.5" preload="metadata" muted playsinline></video><div class="play">▶</div>`
+        : `<div class="icon">${iconFor(item.kind)}</div>`;
+      const badge = item.kind === "video" ? (durations.get(item.id) || "") : fmtSize(item.size);
+      el.innerHTML = `
+        <div class="thumb">${thumb}<span class="badge"${badge ? "" : " hidden"}>${badge}</span></div>
+        <div class="meta">
+          ${avatarHtml(item.owner, item.ownerAvatar)}
+          <div class="text">
+            <div class="title" title="${escapeHtml(item.title)}">${highlight(item.title, words)}</div>
+            <div class="sub"><span class="by">${by}</span> · ${timeAgo(item.added)}</div>
+          </div>
+        </div>`;
+      const v = el.querySelector("video");
+      if (v && !durations.has(item.id)) {
+        v.addEventListener("loadedmetadata", () => {
+          const d = fmtDuration(v.duration);
+          if (!d) return;
+          durations.set(item.id, d);
+          const b = el.querySelector(".badge");
+          b.textContent = d;
+          b.hidden = false;
+        }, { once: true });
+      }
+    }
+    el.onclick = () => openViewer(item);
+    grid.appendChild(el);
+  }
+}
+
+// ---------- Viewer ----------
+let current = null;
+
+function openViewer(item) {
+  current = item;
+  const url = mediaUrl(item);
+  const media = $("viewerMedia");
+  if (item.kind === "video") media.innerHTML = `<video src="${url}" controls autoplay playsinline></video>`;
+  else if (item.kind === "image") media.innerHTML = `<img src="${url}" alt="">`;
+  else if (item.kind === "audio") media.innerHTML = `<audio src="${url}" controls autoplay></audio>`;
+  else media.innerHTML = `<div class="file-box"><div class="icon">📄</div><p>${escapeHtml(item.fileName)}</p><p>No preview for this file type. Use Download to open it.</p></div>`;
+
+  $("viewerTitle").value = item.title;
+  $("viewerDesc").value = item.description;
+  $("viewerTitle").readOnly = $("viewerDesc").readOnly = !item.mine;
+  $("viewerDesc").style.display = !item.mine && !item.description ? "none" : "";
+  $("viewerDesc").placeholder = item.mine ? "Add a description..." : "";
+  $("saveBtn").style.display = item.mine ? "" : "none";
+  $("deleteBtn").style.display = item.canDelete ? "" : "none";
+  $("deleteBtn").textContent = item.mine ? "Delete" : "Delete (admin)";
+  $("viewerSub").textContent =
+    `Uploaded by ${item.owner}${item.mine ? " (you)" : ""} · ${item.fileName} · ${fmtSize(item.size)} · ${new Date(item.added).toLocaleString()}`;
+
+  const idx = shownList.findIndex((i) => i.id === item.id);
+  $("prevBtn").hidden = idx <= 0;
+  $("nextBtn").hidden = idx < 0 || idx >= shownList.length - 1;
+  $("viewer").classList.add("open");
+  api("POST", `/api/history/${item.id}`).catch(() => {}); // remember it in your history
+}
+function step(dir) {
+  if (!current) return;
+  const idx = shownList.findIndex((i) => i.id === current.id);
+  const next = shownList[idx + dir];
+  if (next) openViewer(next);
+}
+function closeViewer() {
+  $("viewer").classList.remove("open");
+  $("viewerMedia").innerHTML = ""; // stops playback
+  current = null;
+}
+
+$("prevBtn").onclick = () => step(-1);
+$("nextBtn").onclick = () => step(1);
+$("saveBtn").onclick = async () => {
+  if (!current) return;
+  try {
+    await api("PATCH", `/api/files/${current.id}`, {
+      title: $("viewerTitle").value, description: $("viewerDesc").value,
+    });
+    closeViewer();
+    await loadFiles();
+  } catch (e) { alert(e.message); }
+};
+$("downloadBtn").onclick = () => {
+  if (!current) return;
+  const a = document.createElement("a");
+  a.href = mediaUrl(current) + "?download=1";
+  a.download = current.fileName;
+  a.click();
+};
+$("deleteBtn").onclick = async () => {
+  if (!current) return;
+  const whose = current.mine ? "" : ` (uploaded by ${current.owner})`;
+  if (!confirm(`Delete "${current.title}"${whose}? This removes it for everyone and can't be undone.`)) return;
+  try {
+    await api("DELETE", `/api/files/${current.id}`);
+    closeViewer();
+    await loadFiles();
+  } catch (e) { alert(e.message); }
+};
+$("closeBtn").onclick = closeViewer;
+$("viewer").onclick = (e) => { if (e.target.id === "viewer") closeViewer(); };
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { closeViewer(); closeMenu(); closeModals(); }
+  if (anyModalOpen()) return;
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if (current && !typing) {
+    if (e.key === "ArrowLeft") step(-1);
+    if (e.key === "ArrowRight") step(1);
+  }
+  // Press "/" anywhere to jump to the search bar.
+  if (e.key === "/" && currentUser && !current && !typing) {
+    e.preventDefault();
+    $("search").focus();
+  }
+});
+
+// ---------- Upload wiring (buttons + drag & drop anywhere) ----------
+$("pickVideo").onclick = () => $("videoInput").click();
+$("pickPhoto").onclick = () => $("photoInput").click();
+["videoInput", "photoInput"].forEach((id) =>
+  ($(id).onchange = (e) => { addToQueue(e.target.files); e.target.value = ""; }));
+
+let dragDepth = 0;
+const draggingFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes("Files");
+document.addEventListener("dragenter", (e) => {
+  if (!draggingFiles(e) || !currentUser) return;
+  e.preventDefault();
+  dragDepth++;
+  $("dropOverlay").classList.add("show");
+});
+document.addEventListener("dragover", (e) => { if (draggingFiles(e)) e.preventDefault(); });
+document.addEventListener("dragleave", () => {
+  if (--dragDepth <= 0) { dragDepth = 0; $("dropOverlay").classList.remove("show"); }
+});
+document.addEventListener("drop", (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  $("dropOverlay").classList.remove("show");
+  if (e.dataTransfer && e.dataTransfer.files.length) addToQueue(e.dataTransfer.files);
+});
+
+// ---------- Search & filters ----------
+$("search").oninput = render;
+$("clearSearch").onclick = () => { $("search").value = ""; render(); $("search").focus(); };
+$("search").onkeydown = (e) => { if (e.key === "Escape") { $("search").value = ""; render(); $("search").blur(); } };
+$("who").onchange = render;
+$("sort").onchange = render;
+
+// ---------- Login ----------
+let signupMode = false;
+
+// Show / hide password (eye button)
+const EYE_OPEN = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>`;
+const EYE_SHUT = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>`;
+
+function setPasswordVisible(btn, visible) {
+  $(btn.dataset.for).type = visible ? "text" : "password";
+  btn.innerHTML = visible ? EYE_SHUT : EYE_OPEN;
+  btn.title = visible ? "Hide password" : "Show password";
+  btn.setAttribute("aria-label", btn.title);
+}
+function hideAllPasswords() {
+  document.querySelectorAll(".eye").forEach((b) => setPasswordVisible(b, false));
+}
+document.querySelectorAll(".eye").forEach((btn) => {
+  setPasswordVisible(btn, false);
+  btn.onclick = () => {
+    const input = $(btn.dataset.for);
+    setPasswordVisible(btn, input.type === "password");
+    input.focus();
+  };
+});
+
+function setMode(signup) {
+  signupMode = signup;
+  $("tabLogin").classList.toggle("active", !signup);
+  $("tabSignup").classList.toggle("active", signup);
+  $("confirmWrap").style.display = signup ? "block" : "none";
+  $("authPass2").required = signup;
+  $("authPass").autocomplete = signup ? "new-password" : "current-password";
+  $("authSubmit").textContent = signup ? "Create account" : "Log in";
+  $("authHint").textContent = signup ? "Make an account to start sharing." : "Log in to see everyone's uploads.";
+  $("authError").textContent = "";
+}
+$("tabLogin").onclick = () => setMode(false);
+$("tabSignup").onclick = () => setMode(true);
+
+$("authForm").onsubmit = async (e) => {
+  e.preventDefault();
+  const err = (m) => ($("authError").textContent = m);
+  if (signupMode && $("authPass").value !== $("authPass2").value) return err("Passwords don't match.");
+  $("authSubmit").disabled = true;
+  try {
+    const info = await api("POST", signupMode ? "/api/signup" : "/api/login", {
+      username: $("authUser").value.trim(),
+      password: $("authPass").value,
+      remember: $("remember").checked,
+    });
+    await enter(info);
+  } catch (ex) {
+    err(ex.message);
+  } finally {
+    $("authSubmit").disabled = false;
+  }
+};
+
+async function enter(info) {
+  me = info;
+  currentUser = info.user;
+  showMe();
+  // Use the look saved on this account (so it follows you to other devices).
+  if (info.prefs) {
+    prefs = cleanPrefs(info.prefs);
+    localStorage.setItem("mv-prefs", JSON.stringify(prefs));
+    applyPrefs();
+  }
+  $("authForm").reset();
+  hideAllPasswords();
+  $("auth").classList.add("hidden");
+  lastSnapshot = "";
+  render();
+  await loadFiles();
+}
+
+function showLogin(message) {
+  closeViewer();
+  closeMenu();
+  closeModals();
+  currentUser = null;
+  me = null;
+  items = [];
+  $("grid").innerHTML = "";
+  setMode(false);
+  $("authError").textContent = message || "";
+  $("auth").classList.remove("hidden");
+  $("authUser").focus();
+}
+
+// ---------- Profile menu ----------
+let me = null; // { user, admin, avatar }
+
+function showMe() {
+  if (!me) return;
+  $("userName").textContent = me.user;
+  $("adminTag").hidden = !me.admin;
+  $("menuName").textContent = me.user;
+  $("menuRole").textContent = me.admin ? "Admin account" : "Member";
+  for (const id of ["avatar", "menuAvatar", "setAvatar"]) paintAvatar($(id), me.user, me.avatar);
+  $("pfpRemove").hidden = !me.avatar;
+}
+
+function closeMenu() {
+  $("profileMenu").hidden = true;
+  $("profileBtn").setAttribute("aria-expanded", "false");
+}
+$("profileBtn").onclick = (e) => {
+  e.stopPropagation();
+  const open = $("profileMenu").hidden;
+  $("profileMenu").hidden = !open;
+  $("profileBtn").setAttribute("aria-expanded", String(open));
+};
+document.addEventListener("click", (e) => {
+  if (!$("profileMenu").hidden && !e.target.closest(".profile")) closeMenu();
+});
+
+$("menuLogout").onclick = async () => {
+  closeMenu();
+  try { await api("POST", "/api/logout"); } catch {}
+  showLogin();
+};
+$("menuSettings").onclick = () => { closeMenu(); openSettings(); };
+$("menuHistory").onclick = () => { closeMenu(); openHistory(); };
+
+// ---------- Modals ----------
+function anyModalOpen() { return [...document.querySelectorAll(".modal")].some((m) => !m.hidden); }
+function closeModals() { document.querySelectorAll(".modal").forEach((m) => (m.hidden = true)); }
+document.querySelectorAll(".modal").forEach((m) => {
+  m.addEventListener("click", (e) => { if (e.target === m || e.target.closest("[data-close]")) m.hidden = true; });
+});
+
+// ---------- Appearance (theme, accent colour, sizes) ----------
+const DEFAULT_PREFS = { theme: "dark", accent: "#6c8cff", textSize: "normal", thumbSize: "medium" };
+const ACCENTS = ["#6c8cff", "#a46cff", "#ff5fa2", "#ff5c5c", "#ff9f43", "#f5c518", "#2ec4a6", "#3ddc84", "#22b8f0"];
+const TEXT_ZOOM = { small: 0.9, normal: 1, large: 1.12 };
+const darkQuery = matchMedia("(prefers-color-scheme: dark)");
+
+function cleanPrefs(p) {
+  p = Object.assign({}, DEFAULT_PREFS, p || {});
+  if (!["dark", "light", "auto"].includes(p.theme)) p.theme = DEFAULT_PREFS.theme;
+  if (!/^#[0-9a-f]{6}$/i.test(p.accent)) p.accent = DEFAULT_PREFS.accent;
+  if (!(p.textSize in TEXT_ZOOM)) p.textSize = "normal";
+  if (!["small", "medium", "large"].includes(p.thumbSize)) p.thumbSize = "medium";
+  return p;
+}
+let prefs = cleanPrefs(JSON.parse(localStorage.getItem("mv-prefs") || "{}"));
+
+const isDark = () => (prefs.theme === "auto" ? darkQuery.matches : prefs.theme === "dark");
+
+// Black or white text, whichever is easier to read on the accent colour.
+function textOn(hex) {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45 ? "#111318" : "#ffffff";
+}
+
+function applyPrefs() {
+  const root = document.documentElement;
+  root.dataset.theme = isDark() ? "dark" : "light";
+  root.dataset.thumbs = prefs.thumbSize;
+  root.style.setProperty("--accent", prefs.accent);
+  root.style.setProperty("--on-accent", textOn(prefs.accent));
+  document.body.style.zoom = TEXT_ZOOM[prefs.textSize];
+
+  // Keep the controls in step.
+  $("themeSwitch").classList.toggle("on", isDark());
+  $("menuTheme").setAttribute("aria-checked", String(isDark()));
+  const mark = (id, v) => $(id).querySelectorAll("button").forEach((b) => b.classList.toggle("active", b.dataset.v === v));
+  mark("optTheme", prefs.theme);
+  mark("optText", prefs.textSize);
+  mark("optThumb", prefs.thumbSize);
+  const preset = ACCENTS.includes(prefs.accent.toLowerCase());
+  $("optAccent").querySelectorAll(".swatch[data-v]").forEach((s) => s.classList.toggle("active", s.dataset.v === prefs.accent.toLowerCase()));
+  $("optAccent").querySelector(".custom").classList.toggle("active", !preset);
+  $("accentPicker").value = prefs.accent;
+}
+
+let saveTimer;
+function setPref(key, value) {
+  prefs = cleanPrefs({ ...prefs, [key]: value });
+  applyPrefs();
+  localStorage.setItem("mv-prefs", JSON.stringify(prefs));
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    if (!currentUser) return;
+    try {
+      await api("POST", "/api/prefs", prefs);
+      $("lookMsg").textContent = "✓ Saved to your account.";
+    } catch {
+      $("lookMsg").textContent = "Couldn't save. It will still apply on this device.";
+    }
+  }, 400);
+}
+
+// Build the colour swatches.
+for (const c of ACCENTS) {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "swatch";
+  b.dataset.v = c;
+  b.title = c;
+  b.style.background = c;
+  b.onclick = () => setPref("accent", c);
+  $("optAccent").insertBefore(b, $("optAccent").querySelector(".custom"));
+}
+$("accentPicker").oninput = (e) => setPref("accent", e.target.value);
+$("optTheme").querySelectorAll("button").forEach((b) => (b.onclick = () => setPref("theme", b.dataset.v)));
+$("optText").querySelectorAll("button").forEach((b) => (b.onclick = () => setPref("textSize", b.dataset.v)));
+$("optThumb").querySelectorAll("button").forEach((b) => (b.onclick = () => setPref("thumbSize", b.dataset.v)));
+$("resetLook").onclick = () => {
+  for (const [k, v] of Object.entries(DEFAULT_PREFS)) prefs[k] = v;
+  setPref("theme", DEFAULT_PREFS.theme);
+};
+$("menuTheme").onclick = (e) => {
+  e.stopPropagation(); // keep the menu open so you can see the switch flip
+  setPref("theme", isDark() ? "light" : "dark");
+};
+darkQuery.addEventListener("change", () => { if (prefs.theme === "auto") applyPrefs(); });
+applyPrefs();
+
+// ---------- Settings ----------
+function setMsg(id, text, ok) {
+  $(id).textContent = text;
+  $(id).className = "msg " + (ok ? "ok" : "err");
+}
+
+function openSettings() {
+  showMe();
+  $("pwForm").reset();
+  $("pwUser").value = me.user;
+  hideAllPasswords();
+  setMsg("pfpMsg", "");
+  setMsg("pwMsg", "");
+  $("infoName").textContent = me.user;
+  $("infoRole").textContent = me.admin ? "Admin" : "Member";
+  const mine = items.filter((i) => i.mine);
+  const v = mine.filter((i) => i.kind === "video").length, p = mine.filter((i) => i.kind === "image").length;
+  $("infoUploads").textContent = `${v} video${v === 1 ? "" : "s"} · ${p} photo${p === 1 ? "" : "s"}`;
+  $("settingsModal").hidden = false;
+}
+
+// Crop the chosen picture to a centred square and shrink it, so it looks right in a circle.
+async function cropToSquare(file, size = 320) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error("That picture couldn't be opened. Try a JPG or PNG."));
+      i.src = url;
+    });
+    const s = Math.min(img.naturalWidth, img.naturalHeight);
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    const ctx = c.getContext("2d");
+    ctx.fillStyle = "#20242d";
+    ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, size, size);
+    return await new Promise((res) => c.toBlob(res, "image/jpeg", 0.9));
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function afterProfileChange(info) {
+  me = info;
+  showMe();
+  lastSnapshot = "";
+  await loadFiles(); // your uploads now show the new picture
+}
+
+$("pfpChange").onclick = () => $("pfpInput").click();
+$("pfpInput").onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  if (!file.type.startsWith("image/")) return setMsg("pfpMsg", "Please choose a picture.");
+  $("pfpChange").disabled = true;
+  setMsg("pfpMsg", "Uploading…", true);
+  try {
+    const blob = await cropToSquare(file);
+    const r = await fetch("/api/avatar", {
+      method: "POST",
+      headers: { "X-Vault": "1", "Content-Type": "image/jpeg" },
+      body: blob,
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.error || "Upload failed.");
+    await afterProfileChange(data);
+    setMsg("pfpMsg", "✓ Profile picture updated", true);
+  } catch (ex) {
+    setMsg("pfpMsg", ex.message);
+  } finally {
+    $("pfpChange").disabled = false;
+  }
+};
+$("pfpRemove").onclick = async () => {
+  if (!confirm("Remove your profile picture?")) return;
+  try {
+    await afterProfileChange(await api("DELETE", "/api/avatar"));
+    setMsg("pfpMsg", "Profile picture removed", true);
+  } catch (ex) { setMsg("pfpMsg", ex.message); }
+};
+
+$("pwForm").onsubmit = async (e) => {
+  e.preventDefault();
+  if ($("pwNew").value !== $("pwNew2").value) return setMsg("pwMsg", "New passwords don't match.");
+  if ($("pwNew").value.length < 6) return setMsg("pwMsg", "New password must be at least 6 characters.");
+  $("pwSubmit").disabled = true;
+  try {
+    await api("POST", "/api/password", { current: $("pwCur").value, new: $("pwNew").value });
+    $("pwForm").reset();
+    hideAllPasswords();
+    setMsg("pwMsg", "✓ Password changed. Any other devices were logged out.", true);
+  } catch (ex) {
+    setMsg("pwMsg", ex.message);
+  } finally {
+    $("pwSubmit").disabled = false;
+  }
+};
+
+// ---------- History ----------
+let histTab = "viewed";
+let historyItems = [];
+
+async function openHistory() {
+  $("historyModal").hidden = false;
+  $("histList").innerHTML = `<div class="hist-empty">Loading…</div>`;
+  try {
+    historyItems = (await api("GET", "/api/history")).history;
+  } catch (ex) {
+    historyItems = [];
+  }
+  renderHistory();
+}
+
+function dayLabel(t) {
+  const d = new Date(t), today = new Date();
+  const days = Math.round((new Date(today.toDateString()) - new Date(d.toDateString())) / 86400000);
+  if (days === 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return d.toLocaleDateString(undefined, { weekday: "long" });
+  return d.toLocaleDateString(undefined, { month: "long", day: "numeric", year: "numeric" });
+}
+
+function renderHistory() {
+  document.querySelectorAll("#historyModal .tabs button").forEach((b) =>
+    b.classList.toggle("active", b.dataset.h === histTab));
+  const viewed = histTab === "viewed";
+  $("histClear").hidden = !viewed || !historyItems.length;
+
+  const list = viewed
+    ? historyItems
+    : items.filter((i) => i.mine).sort((a, b) => b.added - a.added);
+  const timeOf = (i) => (viewed ? i.viewed : i.added);
+  $("histNote").textContent = viewed
+    ? "Only you can see your viewing history."
+    : `${list.length} upload${list.length === 1 ? "" : "s"}`;
+
+  const box = $("histList");
+  if (!list.length) {
+    box.innerHTML = `<div class="hist-empty">${viewed
+      ? "🕘<br>Nothing here yet. Videos and photos you open will show up here."
+      : "📤<br>You haven't uploaded anything yet."}</div>`;
+    return;
+  }
+  box.innerHTML = "";
+  let lastDay = "";
+  for (const item of list) {
+    const day = dayLabel(timeOf(item));
+    if (day !== lastDay) {
+      const h = document.createElement("div");
+      h.className = "hist-day";
+      h.textContent = day;
+      box.appendChild(h);
+      lastDay = day;
+    }
+    const row = document.createElement("div");
+    row.className = "hist-row";
+    const thumb = item.kind === "image"
+      ? `<img src="${mediaUrl(item)}" loading="lazy" alt="">`
+      : item.kind === "video"
+        ? `<video src="${mediaUrl(item)}#t=0.5" preload="metadata" muted></video>`
+        : `<span>${iconFor(item.kind)}</span>`;
+    const when = new Date(timeOf(item)).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    row.innerHTML = `
+      <div class="hist-thumb">${thumb}<span class="kind">${item.kind === "video" ? "🎬" : item.kind === "image" ? "📷" : "📄"}</span></div>
+      <div class="hist-info">
+        <div class="hist-title">${escapeHtml(item.title)}</div>
+        <div class="hist-sub">${viewed ? `by ${escapeHtml(item.owner)}${item.mine ? " (you)" : ""} · viewed` : "uploaded"} ${when}</div>
+      </div>`;
+    row.onclick = () => { closeModals(); openViewer(item); };
+    box.appendChild(row);
+  }
+}
+
+document.querySelectorAll("#historyModal .tabs button").forEach((b) =>
+  (b.onclick = () => { histTab = b.dataset.h; renderHistory(); }));
+$("histClear").onclick = async () => {
+  if (!confirm("Clear your viewing history?")) return;
+  try {
+    await api("DELETE", "/api/history");
+    historyItems = [];
+    renderHistory();
+  } catch (ex) { alert(ex.message); }
+};
+
+// Check for new uploads from other people every 15 seconds, and when you come back to the tab.
+setInterval(loadFiles, 15000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) loadFiles(); });
+
+// ---------- Start ----------
+(async () => {
+  if (location.protocol === "file:") {
+    // Opened straight from the file. If the server is running, go to the real site.
+    showLogin();
+    $("authSubmit").disabled = true;
+    const tryServer = async () => {
+      try {
+        await fetch("http://localhost:8000/api/me", { mode: "no-cors", cache: "no-store" });
+        location.href = "http://localhost:8000";
+        return true;
+      } catch { return false; }
+    };
+    $("authHint").textContent = "Looking for the server…";
+    if (await tryServer()) return;
+    $("authHint").innerHTML = "⚠️ The website server is off.<br>Double-click <b>start.bat</b> in the website folder. This page will open the site by itself once it's running.";
+    setInterval(tryServer, 3000);
+    return;
+  }
+  try {
+    const info = await api("GET", "/api/me");
+    info.user ? await enter(info) : showLogin();
+  } catch {
+    showLogin("Can't reach the server. Is start.bat still running?");
+  }
+})();
+</script>
+</body>
+</html>
